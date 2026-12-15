@@ -1,9 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "slain.cursor-blur",
+  "id": "io.github.sol1de.cursor-blur",
   "name": "Cursor Blur",
   "version": "0.1.0",
   "author": "Sol1de",
+  "license": "MIT",
   "description": "A soft motion blur trail behind the mouse cursor while it moves.",
   "kinds": [
     "service"

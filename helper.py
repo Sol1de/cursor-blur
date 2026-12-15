@@ -39,7 +39,7 @@ for y in range(h):
 def chunk(tag, body):
     return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
 
-out_dir = os.path.join(os.environ.get("XDG_CACHE_HOME") or f"{home}/.cache", "slain.cursor-blur")
+out_dir = os.path.join(os.environ.get("XDG_CACHE_HOME") or f"{home}/.cache", "cursor-blur")
 os.makedirs(out_dir, exist_ok=True)
 out = os.path.join(out_dir, f"{theme}-{w}.png")
 with open(out, "wb") as f:
