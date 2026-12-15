@@ -40,7 +40,7 @@ Tune `shutterMs` (length), `maxLength` and `strength` at the top of `Service.qml
 
 ## Test
 
-The trail path math and the helper's file checks have self-checks:
+The trail path math, the helper's file checks and its shape tracking (against a fake compositor) have self-checks:
 
 ```bash
 node test-trail.js

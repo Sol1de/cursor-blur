@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Self-check for helper.py's file checks and shape matching: python3 test-helper.py"""
-import os, struct, tempfile
+import os, socket, struct, tempfile, threading
 
 os.environ.setdefault("XDG_RUNTIME_DIR", "/nonexistent")
 os.environ.setdefault("HYPRLAND_INSTANCE_SIGNATURE", "test")
@@ -58,4 +58,56 @@ for name in ("crosshair", "xterm"):
     with open(os.path.join(theme, name), "wb") as f:
         f.write(xcur((24, 24, 12, 12)))
 assert h["shape_index"](theme)[(24, 12, 12)][0].endswith("/xterm")
+
+# a fake compositor: the cursor's hotspot picks the theme shape, an unknown one falls back to the arrow
+os.environ["XDG_RUNTIME_DIR"], os.environ["WAYLAND_DISPLAY"] = tmp, "wl-test"
+server = socket.socket(socket.AF_UNIX)
+server.bind(os.path.join(tmp, "wl-test"))
+server.listen()
+lines = []
+h["emit"] = lambda *f: lines.append(f)
+arrow = ("cursor", 5, 1, 24, "arrow.png")
+threading.Thread(target=h["watch_shapes"], args=(theme, arrow), daemon=True).start()
+c, _ = server.accept()
+c.settimeout(5)
+
+
+def ev(obj, op, args=b""):
+    c.sendall(struct.pack("<II", obj, (8 + len(args)) << 16 | op) + args)
+
+
+def wl_string(t):
+    b = t.encode() + b"\0"
+    return struct.pack("<I", len(b)) + b + b"\0" * (-len(b) % 4)
+
+
+# ids the helper hands out in order: registry 2, sync 3, seat 4, sources 5, capture 6,
+# pointer 7, then per output: wl_output 8, source 9, cursor session 10, capture session 11
+for n, iface in enumerate(("wl_seat", "ext_output_image_capture_source_manager_v1",
+                           "ext_image_copy_capture_manager_v1", "wl_output")):
+    ev(2, 0, struct.pack("<I", n) + wl_string(iface) + struct.pack("<I", 4))
+ev(3, 0, struct.pack("<I", 0))
+got = b""
+while not any(struct.unpack_from("<I", got, i)[0] == 11 for i in range(0, len(got) - 3, 4)):
+    got += c.recv(4096)  # wait for the capture session request, whose new id is 11
+ev(10, 0)                                  # enter
+ev(10, 3, struct.pack("<ii", 12, 12))      # hotspot
+ev(11, 0, struct.pack("<II", 24, 24))      # buffer_size
+ev(11, 4)                                  # done
+
+
+def wait_lines(n):  # the helper shows only the last hotspot of a batch, so wait between them
+    for _ in range(500):
+        if len(lines) >= n:
+            return
+        threading.Event().wait(0.01)
+
+
+wait_lines(1)
+ev(10, 3, struct.pack("<ii", 3, 3))        # a hotspot no theme cursor has
+ev(11, 4)
+wait_lines(2)
+assert lines[0][:4] == ("cursor", 12, 12, 24) and lines[0][4].endswith("/shape-24-12-12.png"), lines
+assert lines[1] == arrow, lines
+c.close()
 print("ok")

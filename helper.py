@@ -213,6 +213,7 @@ def watch_shapes(cursors, arrow):
     pointer = new()
     req(seat, 0, struct.pack("<I", pointer))
     last = [None]  # the shape printed last
+    pngs = {}      # (size, xhot, yhot) -> PNG already written
 
     def watch_output(name, version):
         o = {"in": False, "hot": None, "size": None, "scale": 1.0}
@@ -228,14 +229,16 @@ def watch_shapes(cursors, arrow):
             found = index.get((w, hx, hy))
             if not found:
                 return emit(*arrow) if arrow else None  # a shape the theme doesn't have, e.g. an app's own image
-            path, off, h = found
-            data, _ = xcursor_images(path) or (None, None)
-            if data and off + w * h * 4 <= len(data):
+            if (w, hx, hy) not in pngs:
+                path, off, h = found
+                data, _ = xcursor_images(path) or (None, None)
+                if not (data and off + w * h * 4 <= len(data)):
+                    return
                 try:
-                    png = write_png(f"shape-{w}-{hx}-{hy}.png", data[off:off + w * h * 4], w, h)
+                    pngs[w, hx, hy] = write_png(f"shape-{w}-{hx}-{hy}.png", data[off:off + w * h * 4], w, h)
                 except OSError as e:  # skip this shape, keep tracking
                     return warn(f"cannot write a cursor shape: {e}")
-                emit("cursor", round(hx / s), round(hy / s), round(w / s), png)
+            emit("cursor", round(hx / s), round(hy / s), round(w / s), pngs[w, hx, hy])
 
         def output_event(op, a):
             if op == 4:  # name; the scale comes from Hyprland, wl_output only knows whole numbers
@@ -284,7 +287,7 @@ def shapes(cursors, arrow):
 
 os.makedirs(out_dir, mode=0o700, exist_ok=True)
 for f in os.listdir(out_dir):
-    if f.endswith(".png"):
+    if f.endswith((".png", ".tmp")):  # .tmp: left by a helper killed mid-write
         os.unlink(os.path.join(out_dir, f))
 cursors = theme_cursors()
 if cursors:
