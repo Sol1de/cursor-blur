@@ -34,16 +34,17 @@ Tune `shutterMs` (length), `maxLength` and `strength` at the top of `Service.qml
 
 ## Limits
 
-- Hyprland shares the cursor's hotspot, not its name, so shapes with the same hotspot look alike to the plugin: the text beam, the cross and the move cursor all show as the text beam.
+- Hyprland shares the cursor's hotspot, not its name, so shapes with the same hotspot look alike to the plugin: the text beam, the cross, the move cursor and (with Bibata) the busy cursor all show as the text beam.
 - A cursor image drawn by an app itself, or missing from the theme, shows as the arrow.
 - Themes that rely on `Inherits=` for the arrow aren't followed.
 
 ## Test
 
-The trail path math has a self-check:
+The trail path math and the helper's file checks have self-checks:
 
 ```bash
 node test-trail.js
+python3 test-helper.py
 ```
 
 ## License

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Cursor Blur helper.
 
-Prints 'cursor <png> <xhot> <yhot> <size>' with the cursor image: the xcursor theme's arrow at
+Prints 'cursor <xhot> <yhot> <size> <png>' (path last: it may hold spaces) with the cursor image: the xcursor theme's arrow at
 start, then the theme image of the current shape (text beam, hand, resize...) each time it changes.
 Hyprland shares the cursor's hotspot and size, not its name or image, so the shape is the theme
 cursor with that hotspot. Prints 'pos <x> <y>' each time the pointer moves, polling Hyprland's socket.
 """
 import itertools, json, os, re, socket, struct, sys, tempfile, threading, time, zlib
 
-MAX_FILE = 4 << 20  # real cursor files are a few hundred KiB
+MAX_FILE = 16 << 20  # most cursor files are a few hundred KiB, animated busy cursors ~9 MiB
 MAX_DIM = 256       # px; cursors top out around 96-128
 # Several cursors can share a hotspot (text beam, cross, move...): these names win, the rest go alphabetically.
 PREFERRED = ("left_ptr", "default", "xterm", "text", "pointer", "hand2")
@@ -114,7 +114,10 @@ def theme_arrow(cursors):
     if not images:
         return warn("no usable image in left_ptr")
     w, h, xhot, yhot, off = min(images, key=lambda i: abs(i[0] - size))  # nearest size, first frame
-    line = ("cursor", write_png(f"arrow-{w}.png", data[off:off + w * h * 4], w, h), xhot, yhot, w)
+    try:
+        line = ("cursor", xhot, yhot, w, write_png(f"arrow-{w}.png", data[off:off + w * h * 4], w, h))
+    except OSError as e:  # a full or read-only cache: no trail, but the helper lives on
+        return warn(f"cannot write the arrow: {e}")
     emit(*line)
     return line
 
@@ -228,8 +231,11 @@ def watch_shapes(cursors, arrow):
             path, off, h = found
             data, _ = xcursor_images(path) or (None, None)
             if data and off + w * h * 4 <= len(data):
-                png = write_png(f"shape-{w}-{hx}-{hy}.png", data[off:off + w * h * 4], w, h)
-                emit("cursor", png, round(hx / s), round(hy / s), round(w / s))
+                try:
+                    png = write_png(f"shape-{w}-{hx}-{hy}.png", data[off:off + w * h * 4], w, h)
+                except OSError as e:  # skip this shape, keep tracking
+                    return warn(f"cannot write a cursor shape: {e}")
+                emit("cursor", round(hx / s), round(hy / s), round(w / s), png)
 
         def output_event(op, a):
             if op == 4:  # name; the scale comes from Hyprland, wl_output only knows whole numbers
@@ -272,6 +278,8 @@ def shapes(cursors, arrow):
         watch_shapes(cursors, arrow)
     except Exception as e:  # the arrow stays; position polling must go on
         warn(f"cursor shape tracking off: {e}")
+        if arrow:  # don't leave the trail stuck on the last shape
+            emit(*arrow)
 
 
 os.makedirs(out_dir, mode=0o700, exist_ok=True)

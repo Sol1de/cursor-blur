@@ -68,8 +68,8 @@ Item {
         var f = String(line).trim().split(" ")
         if (f[0] === "pos" && f.length === 3) {
           root.pointerAt(parseFloat(f[1]), parseFloat(f[2]))
-        } else if (f[0] === "cursor" && f.length === 5) {
-          var hx = parseInt(f[2]), hy = parseInt(f[3]), sz = parseInt(f[4])
+        } else if (f[0] === "cursor" && f.length >= 5) {
+          var hx = parseInt(f[1]), hy = parseInt(f[2]), sz = parseInt(f[3])
           // same caps as helper.py: never size a texture from unchecked numbers
           if (!(sz > 0 && sz <= root.maxCursorSize && hx >= 0 && hx <= sz && hy >= 0 && hy <= sz)) {
             console.warn("cursor-blur: rejected cursor", line)
@@ -78,7 +78,7 @@ Item {
           root.hotX = hx
           root.hotY = hy
           root.cursorSize = sz
-          root.cursorSource = "file://" + f[1]
+          root.cursorSource = "file://" + f.slice(4).join(" ")  // the path may hold spaces
         }
       }
     }
