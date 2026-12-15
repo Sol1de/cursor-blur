@@ -61,7 +61,7 @@ Item {
 
   // Sends the cursor image at start and on each shape change, then the pointer position whenever it moves.
   Process {
-    running: true
+    running: !Style.reduceMotion  // no polling while the effect is off
     command: ["python3", Qt.resolvedUrl("helper.py").toString().replace("file://", "")]
     stdout: SplitParser {
       onRead: function(line) {
