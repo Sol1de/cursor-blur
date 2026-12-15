@@ -20,6 +20,7 @@ Item {
   readonly property int shutterMs: 55    // how much of the recent path the smear covers
   readonly property real maxLength: 120  // px, so a flick never leaves a long ghost
   readonly property real strength: 0.65
+  readonly property int maxCursorSize: 256
 
   property string cursorSource: ""
   property int hotX: 0
@@ -68,9 +69,15 @@ Item {
         if (f[0] === "pos" && f.length === 3) {
           root.pointerAt(parseFloat(f[1]), parseFloat(f[2]))
         } else if (f[0] === "cursor" && f.length === 5) {
-          root.hotX = parseInt(f[2])
-          root.hotY = parseInt(f[3])
-          root.cursorSize = parseInt(f[4])
+          var hx = parseInt(f[2]), hy = parseInt(f[3]), sz = parseInt(f[4])
+          // same caps as helper.py: never size a texture from unchecked numbers
+          if (!(sz > 0 && sz <= root.maxCursorSize && hx >= 0 && hx <= sz && hy >= 0 && hy <= sz)) {
+            console.warn("cursor-blur: rejected cursor", line)
+            return
+          }
+          root.hotX = hx
+          root.hotY = hy
+          root.cursorSize = sz
           root.cursorSource = "file://" + f[1]
         }
       }
@@ -139,6 +146,8 @@ Item {
             source: root.cursorSource
             width: root.cursorSize
             height: root.cursorSize
+            sourceSize.width: root.cursorSize   // decode at most cursorSize², whatever the file claims
+            sourceSize.height: root.cursorSize
             x: (root.sx[index] || 0) - root.hotX - smear.x - win.modelData.x
             y: (root.sy[index] || 0) - root.hotY - smear.y - win.modelData.y
             opacity: 0.35 * (1 - t) * (1 - t)
