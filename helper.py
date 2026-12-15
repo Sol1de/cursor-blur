@@ -6,10 +6,13 @@ start, then the theme image of the current shape (text beam, hand, resize...) ea
 Hyprland shares the cursor's hotspot and size, not its name or image, so the shape is the theme
 cursor with that hotspot. Prints 'pos <x> <y>' each time the pointer moves, polling Hyprland's socket.
 """
-import itertools, json, os, re, socket, struct, sys, tempfile, threading, time, zlib
+import itertools, json, os, re, socket, stat, struct, sys, tempfile, threading, time, zlib
 
 MAX_FILE = 16 << 20  # most cursor files are a few hundred KiB, animated busy cursors ~9 MiB
 MAX_DIM = 256       # px; cursors top out around 96-128
+MAX_REPLY = 1 << 20  # Hyprland's replies here are a few KiB
+# the only files the helper writes, so the only ones it deletes
+OWN_FILE = re.compile(r"(arrow-\d+|shape-\d+-\d+-\d+)\.png|cursor-blur-\w+\.tmp")
 # Several cursors can share a hotspot (text beam, cross, move...): these names win, the rest go alphabetically.
 PREFERRED = ("left_ptr", "default", "xterm", "text", "pointer", "hand2")
 
@@ -43,7 +46,7 @@ def write_png(name, bgra, w, h):
 
     out = os.path.join(out_dir, name)
     # write to an exclusively created temp file, then rename over: a symlink at `out` is replaced, never followed
-    fd, tmp = tempfile.mkstemp(dir=out_dir, suffix=".tmp")
+    fd, tmp = tempfile.mkstemp(dir=out_dir, prefix="cursor-blur-", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as f:
             f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
@@ -56,13 +59,18 @@ def write_png(name, bgra, w, h):
 
 
 def hypr(cmd):
+    deadline = time.monotonic() + 0.5  # a stalled or endless compositor must not freeze polling
     with socket.socket(socket.AF_UNIX) as s:
-        s.settimeout(0.5)  # a stalled compositor must not freeze polling
+        s.settimeout(0.5)
         s.connect(hypr_sock)
         s.sendall(cmd)
         reply = b""
         while chunk := s.recv(65536):
             reply += chunk
+            left = deadline - time.monotonic()
+            if len(reply) > MAX_REPLY or left <= 0:
+                raise TimeoutError("Hyprland reply too long or too slow")
+            s.settimeout(left)
     return reply.decode()
 
 
@@ -122,6 +130,24 @@ def theme_arrow(cursors):
     return line
 
 
+def prepare_cache():
+    """Makes sure the cache is our own real directory, then clears what an earlier run left; False if it isn't."""
+    os.makedirs(out_dir, mode=0o700, exist_ok=True)
+    st = os.lstat(out_dir)  # lstat: a link to another directory is refused, not followed
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        warn(f"refusing cache {out_dir}: not a directory of our own")
+        return False
+    os.chmod(out_dir, 0o700)
+    for f in os.listdir(out_dir):
+        path = os.path.join(out_dir, f)
+        try:
+            if OWN_FILE.fullmatch(f) and stat.S_ISREG(os.lstat(path).st_mode):  # .tmp: left by a helper killed mid-write
+                os.unlink(path)
+        except FileNotFoundError:  # a dying helper renamed it meanwhile
+            pass
+    return True
+
+
 def shape_index(cursors):
     """{(size, xhot, yhot): (path, offset, height)}: the first frame of each theme cursor, preferred names first."""
     names = sorted(os.listdir(cursors), key=lambda n: (PREFERRED.index(n) if n in PREFERRED else len(PREFERRED), n))
@@ -137,7 +163,7 @@ def watch_shapes(cursors, arrow):
     """Follows the cursor's hotspot and size through one ext-image-copy-capture cursor session per output."""
     index = shape_index(cursors)
     wl = socket.socket(socket.AF_UNIX)
-    wl.connect(f"{os.environ['XDG_RUNTIME_DIR']}/{os.environ.get('WAYLAND_DISPLAY') or 'wayland-0'}")
+    wl.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], os.environ.get("WAYLAND_DISPLAY") or "wayland-0"))  # may be absolute
     ids = itertools.count(2)  # 1 is wl_display
     on = {}                   # object id -> event handler(opcode, args)
 
@@ -219,7 +245,7 @@ def watch_shapes(cursors, arrow):
         o = {"in": False, "hot": None, "size": None, "scale": 1.0}
 
         def show():
-            if not (o["in"] and o["hot"] and o["size"]):
+            if not (o["in"] and o["hot"] and o["size"] is not None):
                 return
             (hx, hy), w, s = o["hot"], o["size"], o["scale"]
             if (w, hx, hy, s) == last[0]:
@@ -258,7 +284,7 @@ def watch_shapes(cursors, arrow):
         def session_event(op, a):
             if op == 0:  # buffer_size: the cursor image's size
                 w, h = struct.unpack("<II", a)
-                o["size"] = w if 0 < w <= MAX_DIM and w == h else None
+                o["size"] = w if 0 < w <= MAX_DIM and w == h else 0  # 0: no theme cursor, so the arrow
             elif op == 4:
                 dirty.add(show)
 
@@ -285,25 +311,24 @@ def shapes(cursors, arrow):
             emit(*arrow)
 
 
-os.makedirs(out_dir, mode=0o700, exist_ok=True)
-for f in os.listdir(out_dir):
-    if f.endswith((".png", ".tmp")):  # .tmp: left by a helper killed mid-write
-        os.unlink(os.path.join(out_dir, f))
-cursors = theme_cursors()
-if cursors:
-    threading.Thread(target=shapes, args=(cursors, theme_arrow(cursors)), daemon=True).start()
+if __name__ == "__main__":
+    if not prepare_cache():
+        sys.exit(1)
+    cursors = theme_cursors()
+    if cursors:
+        threading.Thread(target=shapes, args=(cursors, theme_arrow(cursors)), daemon=True).start()
 
-last, still_since = None, 0.0
-while True:
-    try:
-        reply = hypr(b"cursorpos")
-    except (OSError, UnicodeDecodeError):
-        time.sleep(1)
-        continue
-    now = time.monotonic()
-    if reply != last:
-        last, still_since = reply, now
-        x, _, y = reply.partition(",")
-        emit("pos", x.strip(), y.strip())
-    # ~250 Hz while moving (less lag between cursor and smear), 10 Hz once the pointer has rested a moment
-    time.sleep(0.004 if now - still_since < 0.5 else 0.1)
+    last, still_since = None, 0.0
+    while True:
+        try:
+            reply = hypr(b"cursorpos")
+        except (OSError, UnicodeDecodeError):
+            time.sleep(1)
+            continue
+        now = time.monotonic()
+        if reply != last:
+            last, still_since = reply, now
+            x, _, y = reply.partition(",")
+            emit("pos", x.strip(), y.strip())
+        # ~250 Hz while moving (less lag between cursor and smear), 10 Hz once the pointer has rested a moment
+        time.sleep(0.004 if now - still_since < 0.5 else 0.1)

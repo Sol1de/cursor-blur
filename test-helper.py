@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Self-check for helper.py's file checks and shape matching: python3 test-helper.py"""
-import os, socket, struct, tempfile, threading
+import os, socket, struct, tempfile, threading, time
 
 os.environ.setdefault("XDG_RUNTIME_DIR", "/nonexistent")
 os.environ.setdefault("HYPRLAND_INSTANCE_SIGNATURE", "test")
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "helper.py")).read()
 h = {"__name__": "helper"}
-exec(src.split("\nos.makedirs(out_dir")[0], h)  # the functions, not the main loop
+exec(src, h)  # __name__ isn't "__main__": the functions, not the main loop
 tmp = tempfile.mkdtemp()
 h["out_dir"] = tmp
 
@@ -51,6 +51,42 @@ os.symlink(victim, os.path.join(tmp, "x.png"))
 h["write_png"]("x.png", b"\0" * 4, 1, 1)
 assert open(victim, "rb").read() == b"keep" and not os.path.islink(os.path.join(tmp, "x.png"))
 
+# the cache: only our own files go, and a link in its place is refused
+h["out_dir"] = os.path.join(tmp, "cache")
+os.mkdir(h["out_dir"])
+for f in ("arrow-24.png", "shape-24-12-12.png", "cursor-blur-ab_1.tmp", "photo.png", "notes.tmp"):
+    open(os.path.join(h["out_dir"], f), "w").close()
+assert h["prepare_cache"]()
+assert sorted(os.listdir(h["out_dir"])) == ["notes.tmp", "photo.png"], os.listdir(h["out_dir"])
+os.symlink(h["out_dir"], os.path.join(tmp, "link"))
+h["out_dir"] = os.path.join(tmp, "link")
+assert not h["prepare_cache"]() and "photo.png" in os.listdir(os.path.join(tmp, "cache"))
+h["out_dir"] = tmp
+
+# a compositor that never stops sending: hypr() gives up within its deadline
+endless = socket.socket(socket.AF_UNIX)
+endless.bind(os.path.join(tmp, "hypr.sock"))
+endless.listen()
+
+
+def flood():
+    c, _ = endless.accept()
+    try:
+        while True:
+            c.sendall(b"x" * 4096)
+    except OSError:
+        pass
+
+
+threading.Thread(target=flood, daemon=True).start()
+h["hypr_sock"] = os.path.join(tmp, "hypr.sock")
+t = time.monotonic()
+try:
+    h["hypr"](b"cursorpos")
+    assert False, "endless reply accepted"
+except TimeoutError:
+    assert time.monotonic() - t < 1.5
+
 # shared hotspot: the preferred name wins over the alphabetical one
 theme = os.path.join(tmp, "cursors")
 os.mkdir(theme)
@@ -67,7 +103,7 @@ server.listen()
 lines = []
 h["emit"] = lambda *f: lines.append(f)
 arrow = ("cursor", 5, 1, 24, "arrow.png")
-threading.Thread(target=h["watch_shapes"], args=(theme, arrow), daemon=True).start()
+threading.Thread(target=h["shapes"], args=(theme, arrow), daemon=True).start()  # shapes(): logs the close at the end
 c, _ = server.accept()
 c.settimeout(5)
 
@@ -107,7 +143,13 @@ wait_lines(1)
 ev(10, 3, struct.pack("<ii", 3, 3))        # a hotspot no theme cursor has
 ev(11, 4)
 wait_lines(2)
+ev(10, 3, struct.pack("<ii", 12, 12))      # back to the text beam
+ev(11, 4)
+wait_lines(3)
+ev(11, 0, struct.pack("<II", 32, 24))      # an app's non-square image: the arrow, not the last shape
+ev(11, 4)
+wait_lines(4)
 assert lines[0][:4] == ("cursor", 12, 12, 24) and lines[0][4].endswith("/shape-24-12-12.png"), lines
-assert lines[1] == arrow, lines
+assert lines[1] == arrow and lines[2] == lines[0] and lines[3] == arrow, lines
 c.close()
 print("ok")

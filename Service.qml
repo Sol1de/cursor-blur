@@ -59,7 +59,7 @@ Item {
     return cx >= s.x && cx < s.x + s.width && cy >= s.y && cy < s.y + s.height
   }
 
-  // Sends the cursor image once, then the pointer position whenever it moves.
+  // Sends the cursor image at start and on each shape change, then the pointer position whenever it moves.
   Process {
     running: true
     command: ["python3", Qt.resolvedUrl("helper.py").toString().replace("file://", "")]
