@@ -25,8 +25,8 @@ The plugin writes nothing else: no config, no system files.
 
 ## How it works
 
-- Hyprland draws the real cursor, so the plugin draws behind it: copies of your xcursor theme's arrow, spread along the last ~55 ms of movement (120 px at most) and blurred as one layer.
-- `helper.py` extracts the arrow from `$XCURSOR_THEME` to a PNG in `~/.cache/cursor-blur/`, then reads the pointer position from Hyprland's socket (~250 Hz while moving, 10 Hz at rest).
+- Hyprland draws the real cursor, so the plugin draws behind it: copies of the current cursor shape from your xcursor theme (arrow, text beam, hand, resize...), spread along the last ~55 ms of movement (120 px at most) and blurred as one layer.
+- `helper.py` reads the pointer position from Hyprland's socket (~250 Hz while moving, 10 Hz at rest). It follows the cursor's hotspot through Wayland's `ext-image-copy-capture` cursor session (no screen capture: no frame is ever requested) and picks the `$XCURSOR_THEME` cursor with that hotspot, written as a PNG in `~/.cache/cursor-blur/`.
 - The overlay is mapped only while the smear is out, and only on the screen under the cursor.
 - It turns itself off with `omarchy toggle animations`.
 
@@ -34,7 +34,8 @@ Tune `shutterMs` (length), `maxLength` and `strength` at the top of `Service.qml
 
 ## Limits
 
-- The smear always shows the arrow, even when the cursor is a text beam or a hand: Hyprland doesn't expose the current shape.
+- Hyprland shares the cursor's hotspot, not its name, so shapes with the same hotspot look alike to the plugin: the text beam, the cross and the move cursor all show as the text beam.
+- A cursor image drawn by an app itself, or missing from the theme, shows as the arrow.
 - Themes that rely on `Inherits=` for the arrow aren't followed.
 
 ## Test
